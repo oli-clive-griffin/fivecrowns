@@ -52,6 +52,21 @@ class Suit(Enum):
     DIAMOND = "♦"
 
 
+RED = "\033[31m"
+GREEN = "\033[32m"
+YELLOW = "\033[33m"
+BLUE = "\033[34m"
+BLACK = "\033[30m"
+WHITE_BG = "\033[47m"
+BOLD = "\033[1m"
+END = "\033[0m"
+COLORS = {
+    Suit.CLUB: BLACK,
+    Suit.SPADE: GREEN,
+    Suit.STAR: YELLOW,
+    Suit.HEART: RED,
+    Suit.DIAMOND: BLUE,
+}
 
 class NormalCard:
     def __init__(self, rank: Rank, suit: Suit):
@@ -59,7 +74,11 @@ class NormalCard:
         self.suit = suit
 
     def __str__(self) -> str:
-        return f"[{self.rank.value} of {self.suit.value}]"
+        start = COLORS[self.suit]
+        return f"{WHITE_BG} {start}{self.rank.value} {self.suit.value} {END}"
+    
+    def __repr__(self) -> str:
+        return f"NormalCard({self.rank.value}, {self.suit.value})"
 
     def __int__(self) -> int:
         return int(self.rank)
@@ -67,10 +86,11 @@ class NormalCard:
 
 class JokerCard:
     def __str__(self) -> str:
-        return "JOKER"
+        return f"{WHITE_BG}{BOLD} JK {END}"
 
     def __int__(self) -> int:
         return 14
+
 
 Card = NormalCard | JokerCard
 
@@ -194,13 +214,16 @@ class Player(ABC):
     @abstractmethod
     def get_first_move(
         self, discard_card: Card, trump: Rank
-    ) -> Literal["draw_from_deck", "draw_from_used"]: ...
+    ) -> Literal["deck", "discard"]: ...
 
     @abstractmethod
     def swap(self, card: Card, trump: Rank) -> tuple[Card, list[Card]]: ...
 
     def watch_draw(self, card: Card): ...
 
+    def watch_reshuffle(self): ...
+
+    def hand_assessment(self, discard_card: Card, trump: Rank) -> str: return ""
 
 
 def new_deck() -> list[Card]:
@@ -217,26 +240,42 @@ class Game:
     def __init__(self, players: list[Player]):
         self.deck: list[Card] = new_deck()
         self.used: list[Card] = []
+        self.discard: list[Card] = []
+
         self.scores = {player: 0 for player in players}
         self.players = players
 
     def draw_card(self) -> Card:
         if len(self.deck) == 0:
-            assert len(self.used) > 0
+            discard_used = self.discard[:-1]
+            self.discard = self.discard[-1:] # handle case where discard is empty
+            self.used.extend(discard_used)
+            assert len(self.used) > 0, 'sanity check'
             self.deck = self.used
             random.shuffle(self.deck)
             self.used = []
+            for player in self.players:
+                player.watch_reshuffle()
         return self.deck.pop()
 
     def play(self):
         random.shuffle(self.deck)
         first_player = random.randint(0, len(self.players) - 1)
         for round in Rank.__members__.values():
+            print(f"\n\n\nRound {round}")
+            print("-" * 40)
+            print("Scores:")
+            for player, score in self.scores.items():
+                print(f"{player.name:<10}: {score}")
+
             winner, scores = self.play_round(round, first_player)
             for player, score in scores.items():
                 self.scores[player] += score
             first_player = winner
-        return self.scores
+
+        print(f"\n\n\nFinal Scores:")
+        for player, score in self.scores.items():
+            print(f"{player.name:<10}: {score}")
 
     def play_round(
         self, round: Rank, first_player: int
@@ -246,57 +285,64 @@ class Game:
             for _ in range(int(round)):
                 player.hand.append(self.draw_card())
 
-        discard: list[Card] = [self.draw_card()]
+        assert len(self.discard) == 0
+        self.discard = [self.draw_card()]
 
         player_idx = first_player
 
         def p():
-            self.print(round, discard[-1])
+            print("\n" * 2)
+            self.print(round, player_idx)
 
         while True:
+            p()
             player = self.players[player_idx]
-            first_move = player.get_first_move(discard[-1], trump=round)
-            card = self.draw_card() if first_move == "draw_from_deck" else discard.pop()
+            first_move = player.get_first_move(self.discard[-1], trump=round)
+            card = self.draw_card() if first_move == "deck" else self.discard.pop()
             discarded, hand = player.swap(card, trump=round)
-            discard.append(discarded)
+            print(f"{player.name} drew {card} from {first_move} and discarded {discarded}")
+            self.discard.append(discarded)
             winner = player_idx
             player_idx = (player_idx + 1) % len(self.players)
-            p()
             if score_hand(hand, round) == 0:
-                print(f"{player.name} went out!")
+                print(f"\n{BOLD}{player.name} went out!{END}")
                 break
 
         for _ in range(len(self.players) - 1):
-            player = self.players[player_idx]
-            first_move = player.get_first_move(discard[-1], round)
-            card = self.draw_card() if first_move == "draw_from_deck" else discard.pop()
-            discarded, _ = player.swap(card, trump=round)
-            discard.append(discarded)
-            player_idx = (player_idx + 1) % len(self.players)
             p()
+            player = self.players[player_idx]
+            first_move = player.get_first_move(self.discard[-1], round)
+            card = self.draw_card() if first_move == "deck" else self.discard.pop()
+            discarded, _ = player.swap(card, trump=round)
+            print(f"{player.name} drew {card} from {first_move} and discarded {discarded}")
+            self.discard.append(discarded)
+            player_idx = (player_idx + 1) % len(self.players)
 
-        p()
+        scores = {player: score_hand(player.hand, round) for player in self.players}
 
         for player in self.players:
             self.used.extend(player.hand)
             player.hand = []
+        self.used.extend(self.discard)
+        self.discard.clear()
 
-        scores = {player: score_hand(player.hand, round) for player in self.players}
         return winner, scores
 
-    def print(self, round: Rank, discard: Card):
-        print("\n" * 100)
-        print("Scores:")
-        for player, score in self.scores.items():
-            print(f"{player.name:<10}: {score}")
-
-        print(f"\nRound {round}")
+    def print(self, round: Rank, turn: int):
+        discard = self.discard[-1]
         print(f"Discard: {discard}")
-        for player in self.players:
-            sorted_hand = sorted(player.hand, key=lambda x: int(x))
-            print(f"{player.name}: {sorted_hand}")
+        for i, player in enumerate(self.players):
+            sorted_hand = sorted(player.hand, key=int)
+            header = " " if turn != i else ">"
+            hand = ' '.join(map(str, sorted_hand))
+            score = score_hand(player.hand, round)
+            print(f"{header} {player.name}: {hand} ({score}) {player.hand_assessment(discard, round)}")
 
-        input("Press any key to continue...")
+        print(f"Deck:    {'|' * len(self.deck)}")
+        print(f"Discard: {'|' * len(self.discard)}")
+        print(f"Used:    {'|' * len(self.used)}")
+
+        input()
 
 
 if __name__ == "__main__":

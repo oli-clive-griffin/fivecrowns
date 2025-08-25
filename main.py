@@ -1,11 +1,11 @@
 from env import Game, Player
-from policy import RandomPlayer
+from policy import GreedyPlayer
 
 if __name__ == "__main__":
     players: list[Player] = [
-        RandomPlayer("Alice"),
-        RandomPlayer("Bob"),
-        RandomPlayer("Charlie"),
+        GreedyPlayer("Alice"),
+        GreedyPlayer("Bob"),
+        GreedyPlayer("Charlie"),
     ]
     game = Game(players)
     game.play()
